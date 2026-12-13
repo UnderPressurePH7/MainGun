@@ -12,6 +12,8 @@ except AttributeError:
 
 _CACHE_DIR = os.path.normpath(os.path.join(os.path.dirname(_prefsFilePath), 'mods', 'maingun'))
 _POS_FILE = os.path.join(_CACHE_DIR, 'pos.dat')
+_BACKUP_FILE = _POS_FILE + '.bak'
+_TEMP_FILE = _POS_FILE + '.tmp'
 
 _POS_VERSION = 1
 
@@ -33,9 +35,11 @@ class ConfigFile(object):
             return True
         self._loaded = True
         try:
-            if not os.path.isfile(_POS_FILE):
+            # A leftover backup means the last replace did not finish: use it.
+            path = _POS_FILE if os.path.isfile(_POS_FILE) else _BACKUP_FILE
+            if not os.path.isfile(path):
                 return True
-            with open(_POS_FILE, 'rb') as fh:
+            with open(path, 'rb') as fh:
                 raw = fh.read()
             if not raw:
                 return True
@@ -54,7 +58,8 @@ class ConfigFile(object):
             return False
 
     def save(self):
-        tempPath = _POS_FILE + '.tmp'
+        """Writes pos.dat; the previous good copy is kept until the new one is in place."""
+        movedToBackup = False
         try:
             if not os.path.isdir(_CACHE_DIR):
                 os.makedirs(_CACHE_DIR)
@@ -63,20 +68,36 @@ class ConfigFile(object):
                 'panelOffset': [int(self.panelOffset[0]), int(self.panelOffset[1])],
                 'displayMode': int(self.displayMode)
             }
-            with open(tempPath, 'wb') as fh:
+            with open(_TEMP_FILE, 'wb') as fh:
                 fh.write(json.dumps(data))
-            if os.path.exists(_POS_FILE):
-                os.remove(_POS_FILE)
-            os.rename(tempPath, _POS_FILE)
-            return True
+                fh.flush()
+                os.fsync(fh.fileno())
+            # os.rename cannot replace an existing file on Windows (Python 2.7).
+            if os.path.isfile(_POS_FILE):
+                if os.path.isfile(_BACKUP_FILE):
+                    os.remove(_BACKUP_FILE)
+                os.rename(_POS_FILE, _BACKUP_FILE)
+                movedToBackup = True
+            os.rename(_TEMP_FILE, _POS_FILE)
         except Exception as e:
+            if movedToBackup and not os.path.isfile(_POS_FILE):
+                try:
+                    os.rename(_BACKUP_FILE, _POS_FILE)
+                except Exception:
+                    pass
             try:
-                if os.path.exists(tempPath):
-                    os.remove(tempPath)
+                if os.path.exists(_TEMP_FILE):
+                    os.remove(_TEMP_FILE)
             except Exception:
                 pass
             logger.error('[ConfigFile] save failed: %s', e)
             return False
+        try:
+            if os.path.isfile(_BACKUP_FILE):
+                os.remove(_BACKUP_FILE)
+        except Exception:
+            pass
+        return True
 
 
 g_configFile = ConfigFile()

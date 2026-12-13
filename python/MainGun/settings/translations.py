@@ -41,7 +41,7 @@ class TranslationManager(object):
 
     def _defaults(self):
         return {
-            'mainGun': 'Main Gun'
+            'mainGun': 'High Caliber'
         }
 
     def load(self, force=False):

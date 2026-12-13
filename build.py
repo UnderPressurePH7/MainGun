@@ -107,12 +107,26 @@ def rand_str(num: int) -> str:
 def copytree(source: str, destination: str, ignore: Optional[callable] = None) -> None:
     """
     A custom copytree implementation that is more lenient about existing directories.
-    
+
+    Every copy error is logged, and the function raises once the tree is done,
+    so a partial copy never reaches the packaging step.
+
     Args:
         source: The source directory path.
         destination: The destination directory path.
         ignore: A callable compatible with shutil.ignore_patterns.
+
+    Raises:
+        OSError: If any file or directory could not be copied.
     """
+    errors = _copytree(source, destination, ignore)
+    if errors:
+        raise OSError(f"Copy of '{source}' failed for {len(errors)} item(s):\n" + '\n'.join(errors))
+
+
+def _copytree(source: str, destination: str, ignore: Optional[callable] = None) -> List[str]:
+    """Copies a tree and returns the list of errors instead of stopping at the first one."""
+    errors: List[str] = []
     source_path = pathlib.Path(source)
     dest_path = pathlib.Path(destination)
     dest_path.mkdir(parents=True, exist_ok=True)
@@ -129,11 +143,13 @@ def copytree(source: str, destination: str, ignore: Optional[callable] = None) -
 
         try:
             if srcname.is_dir():
-                copytree(str(srcname), str(dstname), ignore)
+                errors.extend(_copytree(str(srcname), str(dstname), ignore))
             else:
                 shutil.copy2(str(srcname), str(dstname))
         except (IOError, os.error) as why:
             logger.error("Can't copy %s to %s: %s", srcname, dstname, str(why))
+            errors.append(f'{srcname}: {why}')
+    return errors
 
 
 def zip_folder(source: str, destination: str, mode: str = 'w', compression: int = zipfile.ZIP_STORED) -> None:
@@ -312,6 +328,61 @@ def validate_gen_resources() -> None:
         raise ValueError('Invalid gen_resources:\n' + '\n'.join(errors))
 
 
+# Files every package must contain (paths inside the .wotmod).
+REQUIRED_PACKAGE_FILES = (
+    'meta.xml',
+    'res/scripts/client/gui/mods/mod_MainGun.pyc',
+    'res/scripts/client/MainGun/__init__.pyc',
+)
+
+
+def verify_package(package_path: pathlib.Path) -> None:
+    """
+    Checks the built .wotmod before it is published: the archive is readable,
+    the entry point and meta.xml are present, every resource from resources/in
+    is packed byte-for-byte, and every .py source has its .pyc.
+
+    Raises:
+        ValueError: If anything is missing or differs.
+    """
+    errors: List[str] = []
+    with zipfile.ZipFile(package_path) as zf:
+        bad = zf.testzip()
+        if bad is not None:
+            errors.append(f'CRC error in {bad}')
+        names = set(zf.namelist())
+
+        for required in REQUIRED_PACKAGE_FILES:
+            if required not in names:
+                errors.append(f'missing {required}')
+
+        resources_root = pathlib.Path('resources/in')
+        if resources_root.is_dir():
+            for source in resources_root.rglob('*'):
+                if not source.is_file() or '.gitkeep' in source.name:
+                    continue
+                arcname = 'res/' + source.relative_to(resources_root).as_posix()
+                if arcname not in names:
+                    errors.append(f'missing resource {arcname}')
+                elif zf.read(arcname) != source.read_bytes():
+                    errors.append(f'resource differs from source: {arcname}')
+                elif source.suffix == '.json':
+                    try:
+                        json.loads(source.read_bytes().decode('utf-8'))
+                    except ValueError as e:
+                        errors.append(f'invalid JSON {arcname}: {e}')
+
+        python_root = pathlib.Path('python')
+        for source in python_root.rglob('*.py'):
+            arcname = 'res/scripts/client/' + source.relative_to(python_root).with_suffix('.pyc').as_posix()
+            if arcname not in names:
+                errors.append(f'missing compiled module {arcname}')
+
+    if errors:
+        raise ValueError(f'Package check failed for {package_path}:\n' + '\n'.join(errors))
+    logger.info('Package verified: %s', package_path)
+
+
 def main() -> None:
     """The main entry point for the build script."""
     # --- Argument Parsing ---
@@ -385,6 +456,7 @@ def main() -> None:
     # Create the .wotmod package
     zip_folder(str(temp_dir), str(build_dir / package_name))
     logger.info("Package created: %s", build_dir / package_name)
+    verify_package(build_dir / package_name)
 
     # --- Post-Build Actions ---
     wot_packages_dir = game_folder / 'mods' / game_version

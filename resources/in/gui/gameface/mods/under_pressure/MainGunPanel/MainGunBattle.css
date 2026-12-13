@@ -98,6 +98,7 @@ body {
 
 .main-gun-status-check { stroke: #a5de76; }
 .main-gun-status-cross { stroke: #ee6868; }
+.main-gun-status-check.main-gun-status-tentative { stroke: #f2c14e; }
 
 #main-gun-icon {
     display: none;
@@ -129,6 +130,10 @@ body {
     color: #ee6868;
 }
 
+#main-gun-label.main-gun-label-tentative {
+    color: #f2c14e;
+}
+
 #main-gun-remaining {
     margin-left: 8rem;
     color: #FFFFFF;
@@ -146,6 +151,10 @@ body {
 
 #main-gun-remaining.main-gun-remaining-fail {
     color: #ee6868;
+}
+
+#main-gun-remaining.main-gun-remaining-tentative {
+    color: #f2c14e;
 }
 
 #main-gun-mode-selector {

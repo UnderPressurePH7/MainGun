@@ -125,6 +125,7 @@ class MainGunPanel(object):
         self._lastSavedOffset = tuple(self._offset)
         self._position = [0, 0]
         self._positionChanged = False
+        self._modeSavePending = False
         self._scaleFactor = 1.0
         self._size = (180, 26)
         self._panelSize = (180, 26)
@@ -183,6 +184,7 @@ class MainGunPanel(object):
         self._unbindGuiResetter()
         self._cancelViewCallbacks()
         self._savePositionIfChanged()
+        self._retryModeSave()
         self._dropWindow()
         self._state = self._defaultState()
         self._isVisible = False
@@ -371,7 +373,8 @@ class MainGunPanel(object):
                 return
             self._displayMode = displayMode
             g_configFile.displayMode = displayMode
-            g_configFile.save()
+            # A failed write is retried when the battle ends.
+            self._modeSavePending = not g_configFile.save()
             self.publish()
             logger.debug('[MainGunPanel] Display mode changed: %s', displayMode)
         elif name == 'onSize':
@@ -536,7 +539,14 @@ class MainGunPanel(object):
         current = tuple(self._offset)
         if current != self._lastSavedOffset:
             g_configFile.panelOffset = list(self._offset)
-            g_configFile.save()
+            if not g_configFile.save():
+                logger.warning('[MainGunPanel] Position not saved, will retry')
+                return
             self._lastSavedOffset = current
+            self._modeSavePending = False
             logger.debug('[MainGunPanel] Position saved: offset=(%s, %s)', self._offset[0], self._offset[1])
         self._positionChanged = False
+
+    def _retryModeSave(self):
+        if self._modeSavePending:
+            self._modeSavePending = not g_configFile.save()

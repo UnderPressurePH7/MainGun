@@ -228,7 +228,6 @@
         return width * rem;
     }
 
-    // Gameface can report a collapsed (near-zero) content box; sizing the panel from it clips the caption.
     function measureContentWidth(rem, displayMode) {
         var minWidth = FALLBACK_LAYOUT.minContentWidth * rem;
         var contentWidth = contentEl.getBoundingClientRect().width;
@@ -269,7 +268,6 @@
         if (!(selectorWidth > 0)) selectorWidth = FALLBACK_LAYOUT.selectorWidth * rem;
         if (!(selectorHeight > 0)) selectorHeight = FALLBACK_LAYOUT.selectorHeight * rem;
         if (!(selectorGap > 0)) selectorGap = FALLBACK_LAYOUT.selectorGap * rem;
-        // CSS min-height is shared by both modes; mode 2 needs a taller minimum.
         minPanelHeight = Math.max(minPanelHeight, FALLBACK_LAYOUT.minPanelHeight[displayMode] * rem);
 
         var contentWidth = measureContentWidth(rem, displayMode);
@@ -343,13 +341,14 @@
         var state = payload.state || {};
         var l10n = payload.l10n || cachedL10n;
         var obtained = !!state.mainGunObtained;
+        var tentative = obtained && !!state.dataIncomplete;
         var dead = !!state.playerDead;
         var failed = (!!state.failed || dead) && !obtained;
         var displayMode = clampDisplayMode();
         var extended = !!payload.extendedInfo;
         var geometry = false;
 
-        if (setText(labelEl, (l10n.mainGun || 'Main Gun') + ':')) geometry = true;
+        if (setText(labelEl, (l10n.mainGun || 'High Caliber') + ':')) geometry = true;
         if (setText(remainingEl, formatNumber(state.remaining))) geometry = true;
         if (setClass(labelEl, 'main-gun-label-hidden', displayMode === 2)) geometry = true;
         if (setClass(iconEl, 'main-gun-icon-visible', displayMode === 2)) geometry = true;
@@ -358,11 +357,14 @@
         if (setClass(statusEl, 'main-gun-status-visible', obtained || failed)) geometry = true;
 
         setClass(checkEl, 'main-gun-status-svg-visible', obtained);
+        setClass(checkEl, 'main-gun-status-tentative', tentative);
         setClass(crossEl, 'main-gun-status-svg-visible', failed);
 
-        setClass(labelEl, 'main-gun-label-done', obtained);
+        setClass(labelEl, 'main-gun-label-done', obtained && !tentative);
+        setClass(labelEl, 'main-gun-label-tentative', tentative);
         setClass(labelEl, 'main-gun-label-fail', !obtained && failed);
-        setClass(remainingEl, 'main-gun-remaining-done', obtained && displayMode === 2);
+        setClass(remainingEl, 'main-gun-remaining-done', obtained && !tentative && displayMode === 2);
+        setClass(remainingEl, 'main-gun-remaining-tentative', tentative && displayMode === 2);
         setClass(remainingEl, 'main-gun-remaining-fail', !obtained && failed && displayMode === 2);
 
         for (var i = 0; i < modeButtons.length; i++) {
@@ -406,6 +408,12 @@
 
     var cachedL10n = {};
 
+    function startPolling(reason) {
+        if (pollTimer !== null) return;
+        debug('data change notifications unavailable (' + reason + '), polling model');
+        pollTimer = window.setInterval(poll, 200);
+    }
+
     function cleanup() {
         if (pollTimer !== null) {
             window.clearInterval(pollTimer);
@@ -428,16 +436,29 @@
         });
         iconEl.addEventListener('load', scheduleMeasure);
         render(true);
-        if (window.engine) {
-            window.engine.on('viewEnv.onDataChanged', onDataChanged);
-            dataChangeWired = true;
-            window.engine.on('self.onScaleUpdated', onEnvironmentChanged);
-            window.engine.on('clientResized', onEnvironmentChanged);
-        }
-        if (window.viewEnv && typeof viewEnv.addDataChangedCallback === 'function') {
+        var failReason = null;
+        if (window.engine && typeof window.engine.on === 'function') {
             try {
-                viewEnv.addDataChangedCallback('model', 0, true);
-            } catch (e) {}
+                window.engine.on('viewEnv.onDataChanged', onDataChanged);
+                window.engine.on('self.onScaleUpdated', onEnvironmentChanged);
+                window.engine.on('clientResized', onEnvironmentChanged);
+            } catch (e) {
+                failReason = 'engine.on: ' + e;
+            }
+        } else {
+            failReason = 'engine.on missing';
+        }
+        if (failReason === null) {
+            if (window.viewEnv && typeof viewEnv.addDataChangedCallback === 'function') {
+                try {
+                    viewEnv.addDataChangedCallback('model', 0, true);
+                    dataChangeWired = true;
+                } catch (e) {
+                    failReason = 'addDataChangedCallback: ' + e;
+                }
+            } else {
+                failReason = 'addDataChangedCallback missing';
+            }
         }
         try {
             window.addEventListener('resize', onEnvironmentChanged);
@@ -449,7 +470,7 @@
         } catch (e) {}
         window.setTimeout(scheduleMeasure, 300);
         window.setTimeout(scheduleMeasure, 1000);
-        if (!dataChangeWired) pollTimer = window.setInterval(poll, 200);
+        if (!dataChangeWired) startPolling(failReason);
         window.addEventListener('unload', cleanup);
         if (window.model && typeof window.model.onReady === 'function') {
             window.model.onReady({});
