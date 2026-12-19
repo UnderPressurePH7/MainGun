@@ -42,6 +42,8 @@ DRAG_THRESHOLD = 20
 DRAG_TICK_ACTIVE = 0.0
 DRAG_TICK_ARMED = 0.05
 DRAG_TICK_IDLE = 0.25
+SCALE_SETTLE_DELAY = 0.15
+SCALE_SETTLE_LIMIT = 20
 
 
 if _GF_OK:
@@ -133,6 +135,10 @@ class MainGunPanel(object):
         self._resizeCallbackID = None
         self._viewSizeSyncCallbackID = None
         self._windowCallbackID = None
+        self._settleCallbackID = None
+        self._settleChecks = 0
+        self._lastScale = None
+        self._movedSample = None
         self._dragCallbackID = None
         self._dragging = False
         self._mouseWasDown = False
@@ -302,34 +308,72 @@ class MainGunPanel(object):
         self._model = None
         self._lastPayload = None
         self._nativeReady = False
+        self._lastScale = None
+        self._movedSample = None
 
     def _move(self):
         if self._window is None or not self._nativeReady:
             return
         self._clampPosition()
         scaleX, scaleY = self._windowScale()
+        self._movedSample = self._scaleSample()
         try:
             self._window.move(int(round(self._position[0] / scaleX)), int(round(self._position[1] / scaleY)))
         except Exception:
             pass
 
-    def _windowScale(self):
+    def _scaleSample(self):
         if self._window is None:
-            return (1.0, 1.0)
+            return None
+        try:
+            nativeW, nativeH = self._window.size[:2]
+        except Exception:
+            return None
+        return (int(nativeW), int(nativeH), int(self._size[0]), int(self._size[1]))
+
+    def _windowScale(self):
+        # a sample read while the game and the page are still applying a new interface scale can be
+        # half-updated: fall back to the last good scale instead of 1.0, and let _scheduleScaleSettle
+        # move the window again once the sizes stop changing
+        fallback = self._lastScale or (1.0, 1.0)
+        if self._window is None:
+            return fallback
         try:
             nativeW, nativeH = self._window.size[:2]
             nativeW = float(nativeW)
             nativeH = float(nativeH)
         except Exception:
-            return (1.0, 1.0)
+            return fallback
         viewW, viewH = self._size
         if nativeW <= 10 or nativeH <= 10 or viewW <= 10 or viewH <= 10:
-            return (1.0, 1.0)
+            return fallback
         scaleW = float(viewW) / nativeW
         scaleH = float(viewH) / nativeH
         if abs(scaleW - scaleH) > 0.1 or not 0.4 <= scaleW <= 4.0:
-            return (1.0, 1.0)
-        return (scaleW, scaleH)
+            return fallback
+        self._lastScale = (scaleW, scaleH)
+        return self._lastScale
+
+    def _scheduleScaleSettle(self, restart=False):
+        # after an interface scale change the window's native size and the page's size are updated at
+        # different moments; the window is placed again until a re-read gives the sizes it was last
+        # moved with, otherwise it could stay where a half-updated sample put it while the drag
+        # hit-test (_isCursorOver) keeps using the intended position
+        if restart:
+            self._settleChecks = 0
+        if self._settleCallbackID is not None or self._settleChecks >= SCALE_SETTLE_LIMIT:
+            return
+        self._settleChecks += 1
+        self._settleCallbackID = BigWorld.callback(SCALE_SETTLE_DELAY, self._scaleSettle)
+
+    def _scaleSettle(self):
+        self._settleCallbackID = None
+        if not self._active or self._window is None or not self._nativeReady:
+            return
+        if self._scaleSample() == self._movedSample:
+            return
+        self._syncPositionAndMove()
+        self._scheduleScaleSettle()
 
     def _syncPositionFromOffset(self):
         screenWidth, screenHeight = _screenResolution()
@@ -399,6 +443,7 @@ class MainGunPanel(object):
     def _syncAfterViewSize(self):
         self._viewSizeSyncCallbackID = None
         self._syncPositionAndMove()
+        self._scheduleScaleSettle(restart=True)
 
     def _syncPositionAndMove(self):
         if not self._active or self._window is None:
@@ -408,7 +453,7 @@ class MainGunPanel(object):
         self._move()
 
     def _cancelViewCallbacks(self):
-        for name in ('_viewSizeSyncCallbackID', '_windowCallbackID', '_resizeCallbackID'):
+        for name in ('_viewSizeSyncCallbackID', '_windowCallbackID', '_resizeCallbackID', '_settleCallbackID'):
             _cancelCallbackSafe(getattr(self, name))
             setattr(self, name, None)
 
@@ -520,6 +565,7 @@ class MainGunPanel(object):
             self.publish()
             self._syncPositionFromOffset()
             self._move()
+            self._scheduleScaleSettle(restart=True)
 
     def _onExtendedInfoChanged(self, isDown):
         if self._active:

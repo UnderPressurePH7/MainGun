@@ -4,10 +4,10 @@
 
 # MainGun
 
-<img align="left" src="https://shields.io/badge/version-0.0.13-blue">
+<img align="left" src="https://shields.io/badge/version-0.0.14-blue">
 <br>
 
 ### Installation
 1. Download `me.under_pressure.maingun_<version>.wotmod` from [Releases](https://github.com/UnderPressurePH7/MainGun/releases).
-2. Put the `.wotmod` into `<game folder>/mods/<client version>/`, for example `World_of_Tanks_EU/mods/2.4.2.1/`. The version folder must match the installed client.
+2. Put the `.wotmod` into `<game folder>/mods/<client version>/`, for example `World_of_Tanks_EU/mods/2.4.2.2/`. The version folder must match the installed client.
 3. Start the game. The panel appears only in Random Battles.
